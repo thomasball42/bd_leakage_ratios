@@ -19,8 +19,10 @@ FLMP production and land and its beta, after netting the changes at each source
 within C's scenario. The results are located where each source is, so feed land
 counts where the feed is grown, not where the animal product is. The betas' uncertainty is carried by Monte Carlo: each draw
 takes every beta estimate from Normal(beta, se) (see draw_betas), after shrinking each country's towards its item's mean
-over countries if asked (see shrink_betas). Implausible feed rates can be capped first (see cap_feed_rates).
+over countries if asked (see shrink_betas). Implausible feed rates can be capped first (see cap_feed_rates), and
+trade flows known to be wrong left out (see load_known_errors).
 """
+import json
 from pathlib import Path
 
 import numpy as np
@@ -57,6 +59,8 @@ MAX_BETA_SE = 100
 # items with betas for fewer countries than this take the median between-country variance of the other items' betas
 # in shrink_betas, as their own is too poorly estimated
 MIN_SHRINKAGE_COUNTRIES = 5
+KNOWN_ERRORS = "known_errors.json"  # in the data dir: FLMP's trade flows known to be wrong (see load_known_errors)
+ANY = "*"  # in KNOWN_ERRORS, any country, item or year
 
 
 def load_country_isos(data_dir: Path) -> dict[int, str]:
@@ -73,9 +77,72 @@ def load_item_names(data_dir: Path) -> dict[int, str]:
     return dict(zip(crosswalk["Item_Code"].astype(int), crosswalk["Item"]))
 
 
-def load_trade_matrices(results_dir: Path, year: int) -> tuple[np.ndarray, dict[int, np.ndarray]]:
+def load_known_errors(path: Path, year: int, isos: dict[int, str]) -> list[dict]:
+    """The flows in a known-errors file (data/known_errors.json) that apply to FLMP's
+    `year`: each with its consumer and producer as arrays of FAOSTAT country codes
+    (every code `isos` maps to the ISO3) and its items as an array of item codes, each
+    None where it's ANY, and a label. Every flow is checked, whatever its years, and
+    a malformed one, or an ISO3 with no code in `isos`, raises."""
+    flows = json.loads(Path(path).read_text(encoding="utf-8"))["flows"]
+    codes_of: dict[str, list[int]] = {}
+    for code, iso in isos.items():
+        codes_of.setdefault(iso, []).append(code)
+    required, optional = {"consumer", "producer", "items", "years", "why"}, {"sources", "added"}
+
+    def numbers(x) -> bool:
+        return isinstance(x, list) and len(x) > 0 and all(isinstance(v, int) and not isinstance(v, bool) for v in x)
+
+    out = []
+    for n, flow in enumerate(flows, start=1):
+        problems = [f"no {key}" for key in sorted(required - set(flow))]
+        problems += [f"{key} isn't a field" for key in sorted(set(flow) - required - optional)]
+        problems += [f"{side} must be an ISO3 in country_codes.csv, or {ANY!r}, not {flow[side]!r}"
+                     for side in ["consumer", "producer"] if side in flow and flow[side] != ANY
+                     and flow[side] not in codes_of]
+        problems += [f"{key} must be a list of whole numbers, or {ANY!r}, not {flow[key]!r}"
+                     for key in ["items", "years"] if key in flow and flow[key] != ANY and not numbers(flow[key])]
+        if problems:
+            raise ValueError(f"{path}, flow {n}: " + "; ".join(problems))
+        if flow["years"] != ANY and year not in flow["years"]:
+            continue
+        items = "any item" if flow["items"] == ANY else "item " + ", ".join(map(str, flow["items"]))
+        out.append({
+            **{side: None if flow[side] == ANY else np.array(codes_of[flow[side]])
+               for side in ["consumer", "producer"]},
+            "items": None if flow["items"] == ANY else np.array(flow["items"]),
+            "label": f"{flow['producer'].replace(ANY, 'anywhere')} to {flow['consumer'].replace(ANY, 'anywhere')}, "
+                     f"{items}",
+        })
+    return out
+
+
+def known_error_rows(known_errors: list[dict], consumers: np.ndarray, producers: np.ndarray, items: np.ndarray,
+                     source: str, tonnes: np.ndarray | None = None) -> np.ndarray:
+    """Which rows of a long table of flows (each row's consumer and producer codes and
+    item code) are in any of `known_errors`, from load_known_errors, saying what each
+    leaves out of `source`, in `tonnes` or else in rows, or that it leaves out nothing."""
+    out = np.zeros(len(items), bool)
+    for error in known_errors:
+        rows = np.ones(len(items), bool)
+        for key, column in [("consumer", consumers), ("producer", producers), ("items", items)]:
+            if error[key] is not None:
+                rows &= np.isin(column, error[key])
+        if rows.any():
+            new = rows & ~out
+            amount = f"{tonnes[new].sum():,.0f} t" if tonnes is not None else f"{new.sum():,} rows"
+            print(f"Leaving out a known error, {error['label']}: {amount} of {source}")
+        else:
+            print(f"Warning: the known error {error['label']} is in none of {source}")
+        out |= rows
+    return out
+
+
+def load_trade_matrices(results_dir: Path, year: int,
+                        known_errors: list[dict] = ()) -> tuple[np.ndarray, dict[int, np.ndarray]]:
     """FLMP's MRIO result as one dense consumer x producer matrix (tonnes) per
-    item, all on the same sorted index of country codes."""
+    item, all on the same sorted index of country codes, without the flows in
+    `known_errors` (from load_known_errors). A flow left out is gone from both its
+    producer's buyers and its consumer's suppliers, so each is the rest's."""
     path = Path(results_dir) / str(year) / ".mrio" / "TradeMatrix_import_dry_matter.csv"
     tm = pd.read_csv(path, usecols=["Consumer_Country_Code", "Producer_Country_Code", "Item_Code", "Value"])
     tm = tm[tm["Value"] > 0]
@@ -85,7 +152,10 @@ def load_trade_matrices(results_dir: Path, year: int) -> tuple[np.ndarray, dict[
     items = tm["Item_Code"].astype(int).to_numpy()
     values = tm["Value"].to_numpy()
 
-    codes = np.union1d(consumers, producers)
+    codes = np.union1d(consumers, producers)  # before any are left out, so the index is the same either way
+    if len(known_errors):
+        kept = ~known_error_rows(known_errors, consumers, producers, items, path.name, values)
+        consumers, producers, items, values = consumers[kept], producers[kept], items[kept], values[kept]
     consumer_idx = np.searchsorted(codes, consumers)
     producer_idx = np.searchsorted(codes, producers)
 
@@ -335,10 +405,14 @@ def draw_betas(beta_hat: np.ndarray, beta_se: np.ndarray, clipping: tuple[float 
             "raw": beta_hat if beta_raw is None else beta_raw}
 
 
-def load_feed_mix(path: Path, codes: np.ndarray) -> dict[int, pd.DataFrame]:
+def load_feed_mix(path: Path, codes: np.ndarray, known_errors: list[dict] = ()) -> dict[int, pd.DataFrame]:
     """Feed by crop and where it was grown, in kg per kg of each animal product, by
     the country that produced it, from _build_bd_prod_impacts_matrix's
-    feed_mix_long table.
+    feed_mix_long table. Where `known_errors` (from load_known_errors) leaves out a
+    feed crop's flow from an origin to a country, that country's livestock's feed of
+    the crop from there is moved to their other origins of it, pro rata, as the
+    country's supply of the crop is in load_trade_matrices (or left out, where it has
+    no other).
 
     Returns, per animal item, a table of producer_idx and origin_idx (on the
     `codes` index), feed_item and feed_kg_per_kg.
@@ -348,6 +422,20 @@ def load_feed_mix(path: Path, codes: np.ndarray) -> dict[int, pd.DataFrame]:
     if not known.all():
         print(f"Dropping {(~known).mean():.2%} of feed mix rows, with a producer or origin not in the trade matrix")
     df = df[known]
+    if len(known_errors):
+        wrong = known_error_rows(known_errors, *(df[col].astype(int).to_numpy() for col in
+                                                 ["Effective_Producer_Code", "Feed_Origin_Code", "Feed_Item_Code"]),
+                                 Path(path).name)
+        group = ["ItemT_Code", "Effective_Producer_Code", "Feed_Item_Code"]  # a producer's feed crop for an item
+        total = df.groupby(group)["feed_kg_per_kg"].transform("sum")
+        lost = (pd.MultiIndex.from_frame(df.loc[wrong, group]).unique()
+                .difference(pd.MultiIndex.from_frame(df.loc[~wrong, group])))
+        if len(lost):
+            print(f"Warning: {len(lost)} animal product x producer x feed crops had all of the crop from known errors, "
+                  "and their feed of it is left out")
+        df = df[~wrong]
+        df = df.assign(feed_kg_per_kg=df["feed_kg_per_kg"] * total[~wrong]
+                       / df.groupby(group)["feed_kg_per_kg"].transform("sum"))
     return {
         int(item): pd.DataFrame({
             "producer_idx": np.searchsorted(codes, g["Effective_Producer_Code"]),

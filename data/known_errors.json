@@ -1,0 +1,20 @@
+{
+  "about": "Flows in FLMP's trade matrix (TradeMatrix_import_dry_matter.csv) known to be wrong. run_countries.py leaves them out when the config's replacement.exclude_known_errors is true, and the analysis scripts that read the trade matrix leave them out unless given --keep-known-errors (see the README). Each flow: the consuming and producing country (ISO3, or \"*\" for any), the FAOSTAT item codes (or \"*\"), the FLMP years it applies to (or \"*\"), why, and optionally the sources and when it was added.",
+  "flows": [
+    {
+      "consumer": "IRN",
+      "producer": "GBR",
+      "items": [15, 44],
+      "years": [2021],
+      "why": "Wheat and barley. Iran's customs record 591 kt of wheat and 510 kt of barley from the UK in 2021 (FLMP: 473 kt and 494 kt), but UK statistics have 1 kt of wheat and 107 kt of barley exported outside the EU that year (292 kt and 770 kt in all), and UN Comtrade has no UK-reported exports of either to Iran. Iran's customs seem to record the seller's country, not the origin: they also have 724 kt of maize from the UK, which grows very little, and 5.6 Mt from the UAE.",
+      "sources": [
+        "https://www.gov.uk/government/statistics/agriculture-in-the-united-kingdom-2021/chapter-7-crops",
+        "https://wits.worldbank.org/trade/comtrade/en/country/IRN/year/2021/tradeflow/Imports/partner/ALL/product/100190",
+        "https://wits.worldbank.org/trade/comtrade/en/country/IRN/year/2021/tradeflow/Imports/partner/ALL/product/100300",
+        "https://wits.worldbank.org/trade/comtrade/en/country/IRN/year/2021/tradeflow/Imports/partner/ALL/product/100590",
+        "https://comtradeapi.un.org/public/v1/preview/C/A/HS?reporterCode=826&period=2021&partnerCode=364&cmdCode=1001,1003&flowCode=X"
+      ],
+      "added": "2026-11-26"
+    }
+  ]
+}

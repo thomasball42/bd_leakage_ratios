@@ -16,7 +16,8 @@ with N processes running the items in parallel (the results are the same). Input
     DATA_DIR          country_codes.csv and commodity_crosswalk.csv, plus beta_crops.csv
                       and beta_animals.csv from _get_extensification_data.py (or the
                       BETA_FILES), for the betas (beta_{year}, se_{year}) of FLMP's
-                      year (or BETA_YEAR)
+                      year (or BETA_YEAR), and known_errors.json, the trade flows
+                      left out with replacement.exclude_known_errors
 For each displacement size, the results go to RESULTS_DIR/RUN_NAME/raw_outputs, with
 the run's record (its config plus the repository version and input checksums) as
 RESULTS_DIR/RUN_NAME/config.json, from which it can be rerun, and any feed rates
@@ -92,6 +93,8 @@ if len(SIZES) == 0:
 
 COMPREHENSIVE: bool = config["replacement"]["comprehensive"]
 EXCLUDE_SELF: bool = config["replacement"]["exclude_self"]
+# leave out the trade flows in DATA_DIR/known_errors.json, FLMP's that are known to be wrong
+EXCLUDE_KNOWN_ERRORS: bool = config["replacement"]["exclude_known_errors"]
 
 USE_BETA: bool = config["extensification"]["use_beta"]  # the betas in DATA_DIR, or else VALUE and STD for every one
 # the year of the betas' beta_{year} and se_{year} columns; None for YEAR
@@ -134,7 +137,9 @@ if not (IMPACTS_PATH.exists() and FEED_MIX_PATH.exists()):
 
 isos = _leakage_funcs.load_country_isos(DATA_DIR)
 item_names = _leakage_funcs.load_item_names(DATA_DIR)
-codes, matrices = _leakage_funcs.load_trade_matrices(FLMP_RESULTS_DIR, YEAR)
+KNOWN_ERRORS_PATH = DATA_DIR / _leakage_funcs.KNOWN_ERRORS
+known_errors = _leakage_funcs.load_known_errors(KNOWN_ERRORS_PATH, YEAR, isos) if EXCLUDE_KNOWN_ERRORS else []
+codes, matrices = _leakage_funcs.load_trade_matrices(FLMP_RESULTS_DIR, YEAR, known_errors)
 intensities, production, impact_item_names = _leakage_funcs.load_intensities(IMPACTS_PATH, codes)
 for item_code in production:  # where prod_impacts_long has none, the trade matrix's production
     if item_code in matrices:
@@ -142,7 +147,7 @@ for item_code in production:  # where prod_impacts_long has none, the trade matr
         production[item_code] = np.where(production[item_code] > 0, production[item_code],
                                          np.where(traded > 0, traded, np.nan))
 items = sorted(set(matrices) & set(intensities))
-feed_mix = _leakage_funcs.load_feed_mix(FEED_MIX_PATH, codes)
+feed_mix = _leakage_funcs.load_feed_mix(FEED_MIX_PATH, codes, known_errors)
 if FEED_MAX_RATIO is not None:
     feed_mix, feed_caps = _leakage_funcs.cap_feed_rates(feed_mix, production, FEED_MAX_RATIO)
     producer_codes = codes[feed_caps.pop("producer_idx").to_numpy(int)]
@@ -335,6 +340,7 @@ with (multiprocessing.get_context("fork").Pool(WORKERS, initializer=signal.signa
 inputs = [FLMP_RESULTS_DIR / str(YEAR) / ".mrio" / "TradeMatrix_import_dry_matter.csv", IMPACTS_PATH, FEED_MIX_PATH]
 inputs += [DATA_DIR / name for name in ["country_codes.csv", "commodity_crosswalk.csv", BETA_FILES["crops"],
                                         BETA_FILES["animals"]]]
+inputs += [KNOWN_ERRORS_PATH] if EXCLUDE_KNOWN_ERRORS else []
 record_path = _run_config.write_record(config, args.config, RUN_DIR, inputs)
 
 print(f"Wrote leakage for {main['COUNTRY_OF_INTEREST'].nunique()} countries and {len(SIZES)} displacement sizes to "

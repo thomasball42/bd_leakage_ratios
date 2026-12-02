@@ -65,8 +65,11 @@ FONT_SCALE_HELP = ("multiply every font size by this, e.g. 2 to double them, kee
                    "other; the plotted marks keep their size and the margins that hold text grow with it (default: 1)")
 
 
+# the reference palette's categorical slots, in their fixed order: a plot's series take them from the first
+CATEGORICAL = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6"]
+
 # the subfolders of out_dir() the figures go in, and what goes in each
-FLOWS, PROFILES, VS_ATTRIBUTES = "flows", "profiles", "vs_attributes"
+FLOWS, PROFILES, VS_ATTRIBUTES, CONTEXT = "flows", "profiles", "vs_attributes", "context"
 FOLDERS = {
     FLOWS: "the leakage between groups and between countries (group_flows.py, country_flows.py), and every "
            "country's leakage abroad at once (flow_chord.py, flow_map.py)",
@@ -74,6 +77,7 @@ FOLDERS = {
               "its trade (country_trade_map.py)",
     VS_ATTRIBUTES: "the countries' leakage against their GDP per capita and self-sufficiency (leakage_vs_axes.py, "
                    "destination_gdp.py)",
+    CONTEXT: "background to the results, from their inputs: FAOSTAT's series for some countries (land_use_line.py)",
 }
 
 

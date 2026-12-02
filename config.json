@@ -20,7 +20,8 @@
   },
   "replacement": {
     "comprehensive": true,
-    "exclude_self": false
+    "exclude_self": false,
+    "exclude_known_errors": true
   },
   "extensification": {
     "use_beta": true,

@@ -2,7 +2,8 @@
 """
 Illustrative, not an analysis: a country's trade in every crop and animal product, on
 a map, with feed apart: `python country_trade_map.py [ISO ...] [--zoom W E S N]
-[--coverage F] [--feed-coverage F] [--labels N] [--no-subtitle] [--config CONFIG]`
+[--coverage F] [--feed-coverage F] [--labels N] [--keep-known-errors] [--no-subtitle]
+[--config CONFIG]`
 (default: GBR, the world, every flow of at least a tonne, the feed flows between
 other countries that carry 90% of their total, the 12 largest partners labelled). One
 figure per country C, in the scratch figures' profiles/ folder:
@@ -35,7 +36,10 @@ square-root scale, so the small flows show. The dots, at the capitals, are the
 partners, their area all C trades with them, feed included. What C uses that it
 produces itself isn't shown: its share is in the subtitle.
 
-Feed is FLMP's, without the run's cap on feed rates (feed.max_ratio_to_median). FLMP
+The trade flows known to be wrong, in the data dir's known_errors.json, are left out,
+and the feed of those of feed crops moved to the livestock's other origins of the crop
+(as in a run with replacement.exclude_known_errors), unless --keep-known-errors. Feed
+is FLMP's, without the run's cap on feed rates (feed.max_ratio_to_median). FLMP
 feeds some crops to livestock in larger amounts than C has of them, so the rest of
 C's use of those is set to 0. Flows under a tonne are left out.
 
@@ -78,6 +82,8 @@ parser.add_argument("--feed-coverage", type=float, default=0.9,
                     help="the same, of the feed between other countries, or 0 to leave it out (default: 0.9)")
 parser.add_argument("--labels", type=int, default=12,
                     help="the partners labelled, those trading the most whose labels fit (default: 12)")
+parser.add_argument("--keep-known-errors", action="store_true",
+                    help="keep the trade flows known to be wrong, in the data dir's known_errors.json")
 parser.add_argument("--no-subtitle", "--nosub", action="store_true",
                     help="leave out the grey description under the title")
 parser.add_argument("--config", type=Path, default=c._run_paths.DEFAULT_CONFIG, help=c._run_paths.CONFIG_HELP)
@@ -92,9 +98,11 @@ config, _, _, data_dir = c._run_paths.run_paths(args.config)
 resolve, year, paths = c._run_paths._run_config.resolve, config["run"]["year"], config["paths"]
 impacts_dir = (resolve(paths["impacts_dir"]) if paths["impacts_dir"] else
                c._run_paths.run_paths(args.config)[1].parent / "inputs" / "impacts_matrices")
-codes, R = _leakage_funcs.load_trade_matrices(resolve(paths["flmp_results_dir"]), year)
-feed_mix = _leakage_funcs.load_feed_mix(impacts_dir / f"feed_mix_long_{year}.csv", codes)
 iso_of = _leakage_funcs.load_country_isos(data_dir)
+known_errors = ([] if args.keep_known_errors else
+                _leakage_funcs.load_known_errors(data_dir / _leakage_funcs.KNOWN_ERRORS, year, iso_of))
+codes, R = _leakage_funcs.load_trade_matrices(resolve(paths["flmp_results_dir"]), year, known_errors)
+feed_mix = _leakage_funcs.load_feed_mix(impacts_dir / f"feed_mix_long_{year}.csv", codes, known_errors)
 isos = [iso_of.get(int(code), str(code)) for code in codes]
 names = c.attributes()["name"].dropna().to_dict()
 where, placed = _map.capitals(isos)

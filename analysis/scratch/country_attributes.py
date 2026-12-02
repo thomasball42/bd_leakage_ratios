@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Country attributes to plot the leakage against: `python country_attributes.py [config.json]`.
+Country attributes to plot the leakage against: `python country_attributes.py [config.json]
+[--keep-known-errors]`.
 
   From the World Bank's API (downloaded once, into data/worldbank/):
     name, wb_region, income_group  its current regions and income groups (not
@@ -16,6 +17,8 @@ Country attributes to plot the leakage against: `python country_attributes.py [c
     self_sufficiency               domestic_t / consumption_t: the share of its
                                    consumption produced in the country
     production_ratio               production_t / consumption_t (> 1 for net exporters)
+  without the trade flows known to be wrong, in the data dir's known_errors.json (as in a
+  run with replacement.exclude_known_errors), unless --keep-known-errors.
 
 Written to data/country_attributes.csv, one row per ISO3.
 """
@@ -38,6 +41,8 @@ WB_DIR = c.DATA_DIR / "worldbank"
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("config", nargs="?", type=Path, default=c._run_paths.DEFAULT_CONFIG,
                     help=c._run_paths.CONFIG_HELP)
+parser.add_argument("--keep-known-errors", action="store_true",
+                    help="keep the trade flows known to be wrong, in the data dir's known_errors.json")
 args = parser.parse_args()
 config, _, _, data_dir = c._run_paths.run_paths(args.config)
 year = config["run"]["year"]
@@ -69,8 +74,14 @@ gdp = pd.Series({r["countryiso3code"]: r["value"]
 
 trade_path = (_run_config.resolve(config["paths"]["flmp_results_dir"]) / str(year) / ".mrio"
               / "TradeMatrix_import_dry_matter.csv")
-trade = pd.read_csv(trade_path, usecols=["Consumer_Country_Code", "Producer_Country_Code", "Value"])
+trade = pd.read_csv(trade_path, usecols=["Consumer_Country_Code", "Producer_Country_Code", "Item_Code", "Value"])
 isos = _leakage_funcs.load_country_isos(data_dir)
+if not args.keep_known_errors:
+    known_errors = _leakage_funcs.load_known_errors(data_dir / _leakage_funcs.KNOWN_ERRORS, year, isos)
+    trade = trade[~_leakage_funcs.known_error_rows(
+        known_errors, *(trade[col].astype(int).to_numpy() for col in ["Consumer_Country_Code", "Producer_Country_Code",
+                                                                      "Item_Code"]),
+        trade_path.name, trade["Value"].to_numpy())]
 trade["consumer"] = trade["Consumer_Country_Code"].astype(int).map(isos)
 trade["producer"] = trade["Producer_Country_Code"].astype(int).map(isos)
 unmatched = trade["consumer"].isna() | trade["producer"].isna()

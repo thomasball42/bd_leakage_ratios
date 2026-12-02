@@ -8,7 +8,7 @@ Claude was used to check scripts and rebase everything for readability and easy 
 
 1. An FLMP results dir (`paths.flmp_results_dir`), from [FLMP](https://github.com/louis-de-neve/mrio_pipeline) run for the year you want. It's only read from: the trade matrix `{year}/.mrio/TradeMatrix_import_dry_matter.csv`, and for the build below the feed matrix and every `{year}/*/impacts_full.csv`.
 2. `prod_impacts_long_{year}.csv` and `feed_mix_long_{year}.csv` in `paths.impacts_dir`: per-kg production impacts and production by producing country and item, and the feed by crop and origin per kg of each animal product by producing country. If either is missing, `run_countries.py` builds them first with `_build_bd_prod_impacts_matrix.py`. To build them on their own, run `python _build_bd_prod_impacts_matrix.py --year {year} --results-dir {flmp_results_dir} --out-dir {impacts_dir}`.
-3. `data/`: `country_codes.csv` and `commodity_crosswalk.csv`, already in this repo, and `beta_crops.csv` and `beta_animals.csv`, downloaded by `python _get_extensification_data.py`, or other betas files named in `extensification.beta_files`. Only their `beta_{year}` and `se_{year}` columns are used, for the FLMP year or `extensification.beta_year`.
+3. `data/`: `country_codes.csv`, `commodity_crosswalk.csv` and `known_errors.json` (see `replacement.exclude_known_errors`), already in this repo, and `beta_crops.csv` and `beta_animals.csv`, downloaded by `python _get_extensification_data.py`, or other betas files named in `extensification.beta_files`. Only their `beta_{year}` and `se_{year}` columns are used, for the FLMP year or `extensification.beta_year`.
 
 Then run `python run_countries.py`, which uses the repository's `config.json`, or `python run_countries.py path/to/config.json`. Add `--workers N` to run the items in N processes at once (see Running in parallel).
 
@@ -41,6 +41,7 @@ The workers are forked, which needs Linux or macOS, and use one BLAS thread each
 | `displacement.sizes_n` | When `sizes` is `[]`: the number of sizes to generate. |
 | `replacement.comprehensive` | See Options. |
 | `replacement.exclude_self` | See Options. |
+| `replacement.exclude_known_errors` | `true` to leave out the trade flows in `known_errors.json` in `paths.data_dir`, FLMP's that are known to be wrong; or `false`. See Options. |
 | `extensification.use_beta` | `true` to use the betas in `beta_files` (`value` and `std` are then ignored), or `false` to use `value` and `std` in place of every beta and se there. See Options. |
 | `extensification.beta_year` | The year of the betas' `beta_{year}` and `se_{year}` columns, e.g. where the betas don't reach the FLMP year, or `null` for `run.year`. |
 | `extensification.beta_files` | The betas files in `paths.data_dir`, as `{"crops": "beta_crops.csv", "animals": "beta_animals.csv"}`. |
@@ -57,7 +58,7 @@ The workers are forked, which needs Linux or macOS, and use one BLAS thread each
 | `outputs.per_kg` | Also write the per-kg files (see Outputs). |
 | `outputs.per_m2` | Also write the per m² of spared land files. |
 
-Relative paths are from the repository folder. A config (or a run's record) without `extensification.shrinkage`, `feed.max_ratio_to_median` or `monte_carlo.save_draws`, from before they were added, gets `false`, `null` and `null`, as those runs had.
+Relative paths are from the repository folder. A config (or a run's record) without `extensification.shrinkage`, `feed.max_ratio_to_median`, `monte_carlo.save_draws` or `replacement.exclude_known_errors`, from before they were added, gets `false`, `null`, `null` and `false`, as those runs had. The repository's `config.json` has `replacement.exclude_known_errors: true`.
 
 ## Recreating a run
 
@@ -109,6 +110,13 @@ Options:
 - `replacement.comprehensive: false`: only C's own consumers replace the production (L[C] = S[C]).
 - `replacement.exclude_self: true`: C can't replace its own displaced production. C is dropped from each consumer's supply mix and the rest renormalised. Consumers that only bought from C turn to the world production mix.
 - With the default `replacement.exclude_self: false`, part of the replacement comes from C itself.
+- `replacement.exclude_known_errors: true` (`load_known_errors` in `_leakage_funcs.py`): leaves out the trade flows listed in `data/known_errors.json`, FLMP's that are known to be wrong. Each is a consumer and a producer (ISO3), item codes and FLMP years, any of them `"*"` for any, with why and the sources.
+  - A flow left out is gone from both its producer's buyers (E) and its consumer's suppliers (S), each renormalised over the rest. FLMP's production, for the land curves, is unchanged.
+  - Where it's a feed crop, the consumer's livestock's feed of it from the producer, in `feed_mix_long`, is moved to their other origins of the crop, pro rata, as in S (`load_feed_mix`). The animal products' own impacts are still their FLMP total less FLMP's feed, as with `feed.max_ratio_to_median`.
+  - The run says how many tonnes each leaves out, and the file's md5 is in the record. A flow that matches nothing in the trade matrix is warned about, and a malformed one, or an unknown ISO3, stops the run.
+  - The analysis scripts that read the trade matrix (`country_trade_map.py`, `country_attributes.py`) leave them out too, unless given `--keep-known-errors`.
+  - The feed mix is solved from the whole trade matrix (`_build_bd_prod_impacts_matrix.py`), so a flow of an animal product left out here is still in that solve.
+  - For 2021 it holds the UK's wheat and barley to Iran: 967 kt, 3.4% of FLMP's UK wheat and 7.1% of its barley, which gave Iran 5% of the UK's leaked extinctions. Iran's customs record them as from the UK, but the UK's statistics don't.
 - `extensification.use_beta`:
   - `true` uses each country × item's `beta_{year}` and `se_{year}`. A producer with no beta of its own gets the item's World row. So does one whose row is the filter's unfitted prior (β 0.5, se 1000, where it had no data), as any row with an se above `MAX_BETA_SE` (100) is treated as missing.
   - `false` replaces every beta in those files with `extensification.value`, and every se with `extensification.std`, so each country × item still gets its own draw.

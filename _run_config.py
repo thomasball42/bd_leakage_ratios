@@ -27,7 +27,7 @@ SETTINGS = {
     "run": ["run_name", "year", "countries"],
     "paths": ["flmp_results_dir", "results_dir", "impacts_dir", "data_dir", "figs_dir"],
     "displacement": ["unit", "sizes", "sizes_dist", "sizes_n", "sizes_range"],
-    "replacement": ["comprehensive", "exclude_self"],
+    "replacement": ["comprehensive", "exclude_self", "exclude_known_errors"],
     "extensification": ["use_beta", "beta_year", "beta_files", "value", "std", "clipping", "shrinkage",
                         "displaced_beta"],
     "feed": ["max_ratio_to_median"],
@@ -37,6 +37,7 @@ SETTINGS = {
 # settings added since the first runs, with the values that keep those runs' behaviour: a config (or a run's
 # record) without them gets these
 DEFAULTS = {
+    "replacement": {"exclude_known_errors": False},
     "extensification": {"shrinkage": False, "displaced_beta": None},
     "feed": {"max_ratio_to_median": None},
     "monte_carlo": {"save_draws": None},
@@ -111,6 +112,9 @@ def load(path: Path) -> dict:
     if displaced_beta is not None and not number(displaced_beta):
         problems.append(f"extensification.displaced_beta must be a number, or null for the betas, not "
                         f"{displaced_beta!r}")
+    exclude_known_errors = config["replacement"]["exclude_known_errors"]
+    if not isinstance(exclude_known_errors, bool):
+        problems.append(f"replacement.exclude_known_errors must be true or false, not {exclude_known_errors!r}")
     max_ratio = config["feed"]["max_ratio_to_median"]
     if max_ratio is not None and not (number(max_ratio) and max_ratio > 1):
         problems.append(f"feed.max_ratio_to_median must be a number above 1, or null for no cap, not {max_ratio!r}")
